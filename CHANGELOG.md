@@ -1,16 +1,62 @@
-## [1.2.0]
+## [1.4.3] - 2026-12-01
+- **Mobile Static Libraries (`android-lib` + `ios-lib`) (`.github/workflows/ci.yml`)**:
+  - Enabled Android (`arm64-v8a`, `x86_64`) and iOS (`arm64` device/simulator + `liblemma.xcframework.zip`) static library packaging and publishing (`1d78dbb`, `cdda65b`).
+- **Layer-0 `libstele/mk` Migration & Portable Make Modernization (`Makefile`, `Doxyfile`, `.github/workflows/ci.yml`)**:
+  - Declared `WASM_GLOBAL_BASE` directly in `Makefile`, migrated to `include ttypt/include.mk` via Make search paths, dropped legacy `../mk` fallback, adopted `CFLAGS-LIB`/`CFLAGS-BIN`, and eliminated duplicate `$(shell)`/`!=` forks (`be19f30`, `bbfacae`, `b86ab89`, `98e6343`, `7bcf24f`, `265e838`, `c913274`).
+- **Standardized Package Metadata (`npm/package.json`, `npm/README.md`)**:
+  - Standardized author (`Paulo Quirino <quirinpa@gmail.com>`), `BSD-2-Clause` license, and npm `README.md` (`40b5dcf`).
 
-- **Lossless Subword Tokenizer (`src/tok.c`, `<ttypt/lemma.h>`)**:
+## [1.4.2] - 2026-11-15
+
+- **Quiet Cold-Start Probing & Standalone Prebuild RPATH (`src/liblemma.c`, `npm/package.json`)**:
+  - Gated all remaining `rec_axis_open` stderr warnings (`CORM_AXIS_PRIMARY` missing `.roster`, multiple `.roster` sidecars, no `.roster` sidecar, `corm_open` failure) on `!getenv("CORM_QUIET")`.
+  - Updated `npm/package.json` `build:native` RPATH for standalone prebuild resolution and `prebuilds/linux-x64/lemma.node` sync.
+
+## [1.4.1] - 2026-11-14
+
+- **Diagnostics Gating & Packaging (`src/liblemma.c`, `npm/package.json`)**:
+  - Gated `rec_axis_open` diagnostic logging on `CORM_QUIET` so cold-start database initialization does not emit spurious stderr messages.
+  - Explicitly included `"prebuilds"` in `npm/package.json` `"files"`.
+
+## [1.4.0] - 2026-11-14
+
+- **Complete Node-API Bindings & HTOK v4 UTF-8 Text Indexing (`src/liblemma.c`, `npm/native/lemma_napi.c`, `npm/dist/index.js`)**:
+  - Added HTOK v4 `type_tag == 2` (`CORM_HTOK_TYPE_UTF8`) text field indexing in `lemma_store_typed` alongside varint token arrays, and preserved `CORM_AXIS_PRIMARY` pointer lifetime across primary-seeded rebuilds.
+  - Bound `tokenize`, `open`/`close`/`clear`, `index`/`indexRef`/`unindex`/`unindexRef`, `storeTyped`, `fillTokens`, `rank`, `search`, and `tokEncode`/`tokDecode` in `lemma_napi.c`.
+  - Removed JS `Map` fallback in `LemmaIndex` and exported `encodeTokens`/`decodeTokens`.
+  - Requires `@tty-pt/corm` >=2.4.0 (`^2.4.0`) and `@tty-pt/stele` >=1.7.0 (`^1.7.0`).
+
+## [1.3.2] - 2026-11-13
+
+- **Packaging**:
+  - Requires `@tty-pt/corm` >=2.3.3 (`^2.3.3`) and `@tty-pt/stele` >=1.6.2 (`^1.6.2`).
+  - The npm tarball is built once by CI, with a self-contained native addon per platform (`prebuilds/<os>-<cpu>/`) next to `lemma.wasm`, and published as verified.
+
+## [1.3.1] - 2026-11-13
+
+- **Freestanding WASM Reactor & Disjoint Global-Base (`lemma.wasm`)**:
+  - Eliminated `stdio`/WASI imports in `src/token.c` and rebuilt `lemma.wasm` as a pure shared-memory reactor at `--global-base=1310720`.
+  - Upgraded `@tty-pt/corm` to `>=2.3.2` (`^2.3.2`) and `@tty-pt/stele` to `>=1.6.1` (`^1.6.1`).
+
+## [1.3.0] - 2026-11-13
+
+- **Substrate & Corm v2.3.1 Alignment**:
+  - Upgraded dependencies to @tty-pt/corm@^2.3.1 (>=2.3.1) and @tty-pt/stele@^1.6.0 (>=1.6.0).
+  - Maintained lossless tokenization and subword search on shared linear memory.
+
+## [1.2.2] - 2026-11-03
+
+- **Lossless Subword Tokenizer & HTOK Token Ingestion (`src/tok.c`, `<ttypt/lemma.h>`)**:
   - Added subword tokenization engine (`lemma_tok_encode`, `lemma_tok_decode`, `lemma_tok_stream`) providing lossless tokenization and zero-copy string reconstruction.
   - Bundled static BPE/unigram vocabulary base (`data/vocab.txt`, `src/vocab_base.h`).
-- **3-Gram Substring Indexing**:
-  - Character 3-gram trigram inverted indexing for fast subword and mid-word search.
-- **Redundant `doc_hd` Elimination**:
+  - Added 3-gram character trigram inverted indexing for fast subword and mid-word search.
   - Eliminated the separate document map (`doc_hd`) in favor of direct token array storage and interned terms, cutting memory consumption and cache misses.
-- **HTOK Lossless Token Ingestion (`rec_axis_store_typed`)**:
-  - Added support for lossless token array ingestion compatible with `libhyle-source` `.tok` containers.
-- **Linker Purity & Portable Build**:
-  - Removed hardcoded `/home/` and `-Wl,-rpath` linker paths.
+  - Added support for lossless token array ingestion compatible with `libhyle-source` `.tok` containers (`rec_axis_store_typed`).
+- **Standalone `@tty-pt/lemma` Package & WebAssembly Engine**:
+  - Published `@tty-pt/lemma` providing Node-API native bindings and pure WebAssembly fallback (`lemma.wasm`).
+  - Added `npm/wasm/lemma_wasm.c` exposing `lemma_wasm_tokenize` and `lemma_fold` using `ISO_EXPORT`.
+  - Adopted strict `peerDependencies` (`@tty-pt/stele: ">=1.5.0"`, `@tty-pt/corm: ">=2.2.0"`) and `devDependencies` (`@tty-pt/stele: "^1.5.2"`, `@tty-pt/corm: "^2.2.4"`).
+  - Migrated build to centralized `make wasm` in `external/mk/include.mk` with post-link `wasm-opt -O3` optimization (dropping binary size from 135 KB to 119 KB).
 
 ## [1.0.0]
 

@@ -1,5 +1,9 @@
-CFLAGS-liblemma-o := -fPIC
-CFLAGS-token-o := -fPIC
-CFLAGS-tok-o := -fPIC
-CFLAGS-lemma_test-o :=
-CFLAGS-lemma_prop_test-o :=
+CFLAGS-liblemma-o += ${CFLAGS-LIB}
+CFLAGS-token-o += ${CFLAGS-LIB}
+CFLAGS-tok-o += ${CFLAGS-LIB}
+CFLAGS-lemma_test-o += ${CFLAGS-BIN}
+CFLAGS-lemma_prop_test-o += ${CFLAGS-BIN}
+CFLAGS-lemma_axis_store_test-o += ${CFLAGS-BIN}
+CFLAGS-lemma_axis_roundtrip_test-o += ${CFLAGS-BIN}
+CFLAGS-lemma_axis_rebuild_test-o += ${CFLAGS-BIN}
+CFLAGS-lemma_tok_test-o += ${CFLAGS-BIN}

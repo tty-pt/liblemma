@@ -1,134 +1,174 @@
-import { createRequire } from "node:module";
-import path from "node:path";
+import { loadWasmModule, loadNativeAddon, getSubstrate } from "@tty-pt/stele";
 
-let nativeBinding = null;
-try {
-  const req = createRequire(import.meta.url);
-  nativeBinding = req("../build/Release/lemma_node.node");
-} catch {
-  try {
-    const req = createRequire(import.meta.url);
-    nativeBinding = req(path.join(process.cwd(), "build/Release/lemma_node.node"));
-  } catch {
-    // Native addon not available; JS fallback
-  }
-}
+const nativeBinding = loadNativeAddon(import.meta.url, "lemma");
+let wasmInstance = null;
 
-function getSharedWasm() {
-  if (globalThis.__ttypt_shared_wasm__) {
-    return globalThis.__ttypt_shared_wasm__;
-  }
-  try {
-    const req = createRequire(import.meta.url);
-    const qsysPaths = [
-      path.join(path.dirname(import.meta.url.replace("file://", "")), "../../libqsys/npm/dist/index.js"),
-      path.join(process.cwd(), "node_modules/@ttypt/qsys/dist/index.js"),
-      "@ttypt/qsys"
-    ];
-    for (const p of qsysPaths) {
-      try {
-        const mod = req(p);
-        if (mod && mod.getSharedWasm) {
-          return mod.getSharedWasm();
-        }
-      } catch {}
-    }
-  } catch {}
-  return null;
+export function getLemmaWasm() {
+  if (wasmInstance) return wasmInstance;
+  wasmInstance = loadWasmModule(new URL("./lemma.wasm", import.meta.url));
+  return wasmInstance;
 }
 
 /**
- * Folds Unicode accents using liblemma's C engine (e.g. "pão" -> "pao")
+ * Folds Unicode case while preserving accents using liblemma's C engine (e.g. "Pão" -> "pão")
  */
-export function foldAccents(text) {
+export function foldAccents(text, options = {}) {
   if (!text) return "";
-  if (nativeBinding && nativeBinding.fold) {
+  if (!options.wasm && nativeBinding && nativeBinding.fold) {
     return nativeBinding.fold(text);
   }
-  const wasm = getSharedWasm();
-  if (wasm) {
-    const inBytes = Buffer.from(text + "\0", "utf8");
-    const inPtr = wasm.malloc(inBytes.length);
-    new Uint8Array(wasm.memory.buffer).set(inBytes, inPtr);
-    const outCap = inBytes.length * 4 + 64;
-    const outPtr = wasm.malloc(outCap);
-    const written = wasm.lemma_fold(outPtr, outCap, inPtr);
-    let res = text;
-    if (written >= 0) {
-      res = Buffer.from(new Uint8Array(wasm.memory.buffer, outPtr, written)).toString("utf8");
-    }
-    wasm.free(inPtr);
-    wasm.free(outPtr);
+  const wasm = getLemmaWasm();
+  const substrate = getSubstrate();
+  return substrate.withString(text, (inPtr) => {
+    const outCap = text.length * 4 + 64;
+    const outPtr = wasm.exports.malloc(outCap);
+    const written = wasm.exports.lemma_fold(outPtr, outCap, inPtr);
+    const res = substrate.readString(outPtr, written >= 0 ? written : 0);
+    wasm.exports.free(outPtr);
     return res;
-  }
-  // Pure JS fallback
-  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  });
 }
 
 /**
- * Tokenizes text into normalized words using liblemma case-folding
+ * Tokenizes text into word units using liblemma's C engine
  */
-export function tokenize(text) {
+export function tokenize(text, options = {}) {
   if (!text) return [];
-  const normalized = foldAccents(text);
-  return normalized
-    .replace(/[^\w\s\u00C0-\u017F]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
+  if (!options.wasm && nativeBinding && nativeBinding.tokenize) {
+    return nativeBinding.tokenize(text);
+  }
+  const normalized = foldAccents(text, options);
+  const wasm = getLemmaWasm();
+  const substrate = getSubstrate();
+  return substrate.withString(normalized, (inPtr) => {
+    const outCap = normalized.length * 4 + 128;
+    const outPtr = wasm.exports.malloc(outCap);
+    try {
+      wasm.exports.lemma_wasm_tokenize(inPtr, outPtr, outCap);
+      const rawTokens = substrate.readString(outPtr);
+      return rawTokens.split("\n").filter(Boolean);
+    } finally {
+      wasm.exports.free(outPtr);
+    }
+  });
 }
 
 /**
- * Simple in-memory BM25 lexical index
+ * Lossless 16-bit vocabulary token encoding via liblemma C engine
+ */
+export function encodeTokens(text) {
+  if (!nativeBinding || !nativeBinding.tokEncode) {
+    throw new Error("@tty-pt/lemma native addon is required for encodeTokens");
+  }
+  return nativeBinding.tokEncode(String(text ?? ""));
+}
+
+/**
+ * Lossless 16-bit vocabulary token decoding via liblemma C engine
+ */
+export function decodeTokens(tokens) {
+  if (!nativeBinding || !nativeBinding.tokDecode) {
+    throw new Error("@tty-pt/lemma native addon is required for decodeTokens");
+  }
+  const u16 = tokens instanceof Uint16Array ? tokens : new Uint16Array(tokens);
+  return nativeBinding.tokDecode(u16);
+}
+
+/**
+ * C-backed full-text inverted index (lemma_db_t)
  */
 export class LemmaIndex {
-  constructor() {
-    this.documents = new Map();
-  }
-
-  addDocument(id, text) {
-    const tokens = tokenize(text);
-    this.documents.set(id, tokens);
-  }
-
-  search(query) {
-    const queryTokens = tokenize(query);
-    if (queryTokens.length === 0) return [];
-
-    const scores = [];
-    for (const [id, tokens] of this.documents.entries()) {
-      let matches = 0;
-      for (const q of queryTokens) {
-        if (tokens.includes(q)) matches++;
-      }
-      if (matches > 0) {
-        scores.push({ id, score: matches / queryTokens.length });
-      }
+  constructor(specOrMask = 0) {
+    if (!nativeBinding || !nativeBinding.open) {
+      throw new Error("@tty-pt/lemma native addon is required for LemmaIndex");
     }
-    return scores.sort((a, b) => b.score - a.score);
+    this.handle = nativeBinding.open(specOrMask);
+  }
+
+  addDocument(id, text, field = "text") {
+    if (!this.handle) throw new Error("LemmaIndex is closed");
+    return nativeBinding.indexRef(this.handle, field, Number(id), String(text ?? ""));
+  }
+
+  removeDocument(id, field = "text") {
+    if (!this.handle) throw new Error("LemmaIndex is closed");
+    return nativeBinding.unindexRef(this.handle, field, Number(id));
+  }
+
+  storeTyped(ref, uint8Array, qtype = 0) {
+    if (!this.handle) throw new Error("LemmaIndex is closed");
+    return nativeBinding.storeTyped(this.handle, Number(ref), uint8Array, qtype);
+  }
+
+  fill(query, options = {}) {
+    if (!this.handle) throw new Error("LemmaIndex is closed");
+    const field = options.field || "text";
+    const phrase = Boolean(options.phrase);
+    return nativeBinding.fillTokens(this.handle, field, String(query ?? ""), phrase);
+  }
+
+  rank(queryOrMatchedCount, ref, field = "text") {
+    if (!this.handle) throw new Error("LemmaIndex is closed");
+    return nativeBinding.rank(this.handle, field, queryOrMatchedCount, Number(ref));
+  }
+
+  search(query, options = {}) {
+    if (!this.handle) throw new Error("LemmaIndex is closed");
+    const field = options.field || "text";
+    const phrase = Boolean(options.phrase);
+    const topK = options.topK || 100;
+    return nativeBinding.search(this.handle, field, String(query ?? ""), phrase, topK);
+  }
+
+  clear() {
+    if (this.handle) {
+      nativeBinding.clear(this.handle);
+    }
+  }
+
+  close() {
+    if (this.handle) {
+      nativeBinding.close(this.handle);
+      this.handle = null;
+    }
   }
 }
 
 /**
- * Pluggable CormAxis implementation for the Corm Recall Kernel
+ * Pluggable CormAxis implementation for the Corm Recall Kernel backed by liblemma C engine
  */
 export class LemmaLexicalAxis {
-  constructor() {
+  constructor(specOrMask = 0) {
     this.name = "lexical";
-    this.index = new LemmaIndex();
+    this.index = new LemmaIndex(specOrMask);
   }
 
-  registerText(ref, text) {
-    this.index.addDocument(ref, text);
+  registerText(ref, text, field = "text") {
+    this.index.addDocument(ref, text, field);
+  }
+
+  unstore(ref, field = "text") {
+    return this.index.removeDocument(ref, field);
+  }
+
+  storeTyped(ref, uint8Array, qtype = 0) {
+    return this.index.storeTyped(ref, uint8Array, qtype);
   }
 
   fill(params) {
-    const hits = this.index.search(params.term || "");
-    return hits.map((h) => Number(h.id));
+    const query = params?.term ?? params?.query ?? "";
+    const field = params?.field ?? "text";
+    const phrase = Boolean(params?.phrase);
+    return this.index.fill(query, { field, phrase });
   }
 
   rank(params, ref) {
-    const hits = this.index.search(params.term || "");
-    const match = hits.find((h) => Number(h.id) === ref);
-    return match ? match.score : 0.0;
+    const query = params?.term ?? params?.query ?? "";
+    const field = params?.field ?? "text";
+    return this.index.rank(query, ref, field);
+  }
+
+  close() {
+    this.index.close();
   }
 }

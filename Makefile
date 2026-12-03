@@ -7,12 +7,14 @@ LDLIBS-lemma_test := -llemma -lcorm
 LDLIBS-lemma_prop_test := -llemma -lcorm
 LDLIBS-lemma_axis_store_test := -llemma -lcorm
 LDLIBS-lemma_axis_roundtrip_test := -llemma -lcorm
-LDLIBS-lemma_axis_rebuild_test := -llemma -lcorm -lqsys
+LDLIBS-lemma_axis_rebuild_test := -llemma -lcorm -lstele
 LDLIBS-lemma_tok_test := -llemma -lcorm
 
-add-prefix := ../libcorm
+WASM_SRCS := src/token.c npm/wasm/lemma_wasm.c
+WASM_GLOBAL_BASE := 196608
+WASM_EXPORTS := lemma_fold lemma_list_contains lemma_list_append lemma_list_normalize
 
-include ../mk/include.mk
+include ttypt/include.mk
 
 test: all
 	./bin/lemma_test
@@ -23,19 +25,4 @@ test: all
 	rm -rf /tmp/lemma-rebuild-test-*
 	./bin/lemma_axis_rebuild_test
 	rm -rf /tmp/lemma-rebuild-test-*
-
-# Optional Node.js & WebAssembly bindings
-NPM ?= npm
-
-npm-build:
-	@if command -v $(NPM) >/dev/null 2>&1; then \
-		(cd npm && $(NPM) run build); \
-	else \
-		echo "Skipping npm build — $(NPM) not found"; \
-	fi
-
-npm-test: npm-build
-	@if command -v $(NPM) >/dev/null 2>&1; then \
-		(cd npm && $(NPM) test); \
-	fi
 
